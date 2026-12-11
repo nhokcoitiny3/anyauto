@@ -1,0 +1,9 @@
+// OEM integration template. Adapt the certificate and partition flag in the OEM tree.
+// Do not point certificate at the repository's local development keystore.
+android_app_import {
+    name: "AnyAutoOem",
+    apk: "prebuilts/AnyAutoOem.apk",
+    certificate: "oem_anyauto",
+    privileged: true,
+    product_specific: true,
+}

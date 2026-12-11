@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  OEM integration template only. Place this in <same partition>/etc/permissions/,
+  alongside com.mag.anyauto2.oem installed as a priv-app on that partition.
+  It does not grant anything to a downloaded, Play, test, or sideloaded APK.
+-->
+<permissions>
+    <privapp-permissions package="com.mag.anyauto2.oem">
+        <permission name="android.permission.WRITE_SECURE_SETTINGS"/>
+    </privapp-permissions>
+</permissions>

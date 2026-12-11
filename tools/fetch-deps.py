@@ -43,6 +43,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 GOOGLE = "https://dl.google.com/android/maven2/"
 CENTRAL = "https://repo1.maven.org/maven2/"
+JITPACK = "https://jitpack.io/"
 GOOGLE_GROUPS = ("androidx.", "com.android.", "com.google.android.", "com.google.firebase",
                  "android.arch.", "com.google.testing.platform", "com.google.gms")
 
@@ -120,6 +121,8 @@ class Repo:
         self.meta = {}
 
     def _bases(self, group):
+        if group.startswith("com.github.MuntashirAkon"):
+            return (JITPACK,)
         g = (GOOGLE, CENTRAL)
         return g if group.startswith(GOOGLE_GROUPS) else g[::-1]
 
@@ -584,7 +587,7 @@ def local_name(g, a, v, fname):
 
 
 def explode(aar, dest):
-    """Unpack the parts of an AAR the build uses (zip-slip safe, jni/ skipped)."""
+    """Unpack the parts of an AAR the build uses (zip-slip safe)."""
     if os.path.isdir(dest):
         shutil.rmtree(dest)
     os.makedirs(dest)
@@ -594,7 +597,7 @@ def explode(aar, dest):
             n = info.filename
             if info.is_dir() or n.startswith("/") or ".." in n.split("/"):
                 continue
-            if n in keep_top or n.startswith(("res/", "assets/", "libs/")):
+            if n in keep_top or n.startswith(("res/", "assets/", "libs/", "jni/")):
                 out = n
             elif n.endswith("aar-metadata.properties"):
                 out = "aar-metadata.properties"
@@ -605,7 +608,7 @@ def explode(aar, dest):
             with z.open(info) as src, open(path, "wb") as dst:
                 shutil.copyfileobj(src, dst)
     with open(os.path.join(dest, ".ok"), "w") as f:
-        f.write(os.path.basename(aar) + "\n")
+        f.write("v2 " + os.path.basename(aar) + "\n")
 
 
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
@@ -643,7 +646,7 @@ def write_env(out, entries):
     LIB_R_PACKAGES  colon-separated packages that need an R class (AARs with a non-empty R.txt)
     LIB_MIN_SDK / LIB_MIN_COMPILE_SDK   highest minSdk / minCompileSdk among the AARs
     """
-    jars, res, mfs, assets, rpk = [], [], [], [], []
+    jars, res, mfs, assets, rpk, native = [], [], [], [], [], []
     min_sdk, min_csdk = 1, 0
     rel_out = os.path.relpath(out, ROOT)
     for g, a, v, fname, _ in entries:
@@ -668,6 +671,8 @@ def write_env(out, entries):
             mfs.append(f"{d}/AndroidManifest.xml")
         if os.path.isdir(os.path.join(ad, "assets")):
             assets.append(f"{d}/assets")
+        if os.path.isdir(os.path.join(ad, "jni")):
+            native.append(f"{d}/jni")
         if info["has_r"] and info["package"] and info["package"] not in rpk:
             rpk.append(info["package"])
         min_sdk = max(min_sdk, info["min_sdk"])
@@ -679,6 +684,7 @@ def write_env(out, entries):
         f.write(f'LIB_RES_DIRS="{" ".join(res)}"\n')
         f.write(f'LIB_MANIFESTS="{" ".join(mfs)}"\n')
         f.write(f'LIB_ASSETS="{" ".join(assets)}"\n')
+        f.write(f'LIB_NATIVE_DIRS="{" ".join(native)}"\n')
         f.write(f'LIB_R_PACKAGES="{":".join(rpk)}"\n')
         f.write(f"LIB_MIN_SDK={min_sdk}\nLIB_MIN_COMPILE_SDK={min_csdk}\n")
 
@@ -705,7 +711,7 @@ def materialize(repo, out, entries):
         if ln.endswith(".aar"):
             ed = os.path.join(out, "exploded", f"{g}.{a}-{v}")
             ok = os.path.join(ed, ".ok")
-            if not (os.path.exists(ok) and open(ok).read().strip() == ln):
+            if not (os.path.exists(ok) and open(ok).read().strip() == "v2 " + ln):
                 explode(dest, ed)
 
     with ThreadPoolExecutor(8) as ex:
@@ -728,8 +734,10 @@ def complete(out, entries):
         ln = local_name(g, a, v, fname)
         if not os.path.exists(os.path.join(out, ln)):
             return False
-        if ln.endswith(".aar") and not os.path.exists(os.path.join(out, "exploded", f"{g}.{a}-{v}", ".ok")):
-            return False
+        if ln.endswith(".aar"):
+            ok = os.path.join(out, "exploded", f"{g}.{a}-{v}", ".ok")
+            if not os.path.exists(ok) or open(ok).read().strip() != "v2 " + ln:
+                return False
     return True
 
 

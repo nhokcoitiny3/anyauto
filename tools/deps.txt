@@ -5,6 +5,7 @@
 # Android for Cars App Library: the car-side templates and the NavigationTemplate surface
 androidx.car.app:app:1.7.0
 
-# Shizuku client: binds DisplayService into a process with the shell user's rights
-dev.rikka.shizuku:api:13.1.5
-dev.rikka.shizuku:provider:13.1.5
+# Wireless ADB pairing and TLS (native SPAKE2 and Conscrypt libraries).
+com.github.MuntashirAkon:libadb-android:3.1.1
+org.conscrypt:conscrypt-android:2.5.3
+org.bouncycastle:bcpkix-jdk15to18:1.81

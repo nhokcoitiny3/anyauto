@@ -18,14 +18,37 @@ export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk}
 export PATH=$JAVA_HOME/bin:$PATH
 SDK=${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}
 BT=$SDK/build-tools/35.0.0
-COMPILE_SDK=35
+COMPILE_SDK=36
 JAR=$SDK/platforms/android-$COMPILE_SDK/android.jar
 
-APP_ID=com.mag.anyauto
-TARGET_SDK=35
-VERSION_CODE=10
-VERSION_NAME=0.10
-APK=anyauto.apk
+if [ -n "${ANYAUTO_FLAVOR:-}" ]; then
+    FLAVOR=$ANYAUTO_FLAVOR
+elif [ -n "${ANYAUTO_APP_ID:-}" ]; then
+    case "$ANYAUTO_APP_ID" in
+        com.mag.anyauto2) FLAVOR=play ;;
+        com.mag.anyauto2.test) FLAVOR=test ;;
+        com.mag.anyauto2.oem) FLAVOR=oem ;;
+        *) echo "Unsupported application ID" >&2; exit 1 ;;
+    esac
+else
+    FLAVOR=play
+fi
+case "$FLAVOR" in
+    play) APP_ID=com.mag.anyauto2; APK=anyauto.apk ;;
+    test) APP_ID=com.mag.anyauto2.test; APK=anyauto-test.apk ;;
+    oem) APP_ID=com.mag.anyauto2.oem; APK=anyauto-oem.apk ;;
+    *) echo "Unsupported AnyAuto flavor" >&2; exit 1 ;;
+esac
+if [ -n "${ANYAUTO_APP_ID:-}" ] && [ "$ANYAUTO_APP_ID" != "$APP_ID" ]; then
+    echo "ANYAUTO_APP_ID does not match ANYAUTO_FLAVOR" >&2; exit 1
+fi
+if [ "$1" = "install" ] && [ "$APP_ID" != "com.mag.anyauto2.test" ]; then
+    echo "Install is reserved for the test application ID; set ANYAUTO_APP_ID=com.mag.anyauto2.test." >&2
+    exit 1
+fi
+TARGET_SDK=36
+VERSION_CODE=24
+VERSION_NAME=0.24
 
 if [ "$1" = "clean" ]; then rm -rf build $APK; echo "removed build/"; exit 0; fi
 
@@ -56,6 +79,7 @@ java -cp "$MERGER_CP" com.android.manifmerger.Merger \
     --property VERSION_CODE=$VERSION_CODE --property VERSION_NAME=$VERSION_NAME \
     --remove-tools-declarations --log WARNING \
     --out build/AndroidManifest.xml
+python3 -I tools/test-label.py build/AndroidManifest.xml "$APP_ID"
 
 # ---- 3. resources: compile each AAR's res once (cached), the app's res every time
 LINK_RES=""
@@ -68,12 +92,12 @@ $BT/aapt2 compile --dir res -o build/res.zip
 ASSETS=""
 for a in $LIB_ASSETS; do ASSETS="$ASSETS -A $a"; done
 $BT/aapt2 link -o build/base.apk -I $JAR --manifest build/AndroidManifest.xml \
-    --java build/gen --extra-packages "$LIB_R_PACKAGES" \
+    --java build/gen --custom-package com.mag.anyauto2 --extra-packages "$LIB_R_PACKAGES" \
     --auto-add-overlay $LINK_RES -R build/res.zip $ASSETS
 
 # ---- 4. AIDL (the Shizuku user-service interface), then compile app + R classes
 $BT/aidl -p "$SDK/platforms/android-$COMPILE_SDK/framework.aidl" -I src -o build/gen \
-    src/com/mag/anyauto/IDisplayService.aidl
+    src/com/mag/anyauto2/IDisplayService.aidl
 javac --release 17 -nowarn -Xlint:-deprecation -Xlint:-options -encoding UTF-8 \
     -classpath "$JAR:$LIB_CP" -d build/classes $(find src build/gen -name '*.java')
 (cd build/classes && jar cf ../classes.jar .)
@@ -84,22 +108,39 @@ $BT/d8 --release --min-api $MIN_SDK --lib $JAR --output build/dex build/classes.
 # ---- 6. package, align, sign
 python3 -I tools/javares.py build/javares $LIB_JARS
 cp build/base.apk build/unsigned.apk
+python3 -I tools/native-libs.py build/native $LIB_NATIVE_DIRS
+if [ -d build/native/lib ]; then (cd build/native && zip -qr ../unsigned.apk lib); fi
 (cd build/dex && zip -q ../unsigned.apk classes*.dex)
 if [ -n "$(ls -A build/javares)" ]; then (cd build/javares && zip -qr ../unsigned.apk .); fi
 $BT/zipalign -f 4 build/unsigned.apk build/aligned.apk
-[ -f keys/anyauto.keystore ] || { mkdir -p keys; keytool -genkeypair -keystore keys/anyauto.keystore \
-    -storepass android -keypass android -alias anyauto -keyalg RSA -keysize 2048 \
-    -validity 10000 -dname "CN=AnyAuto" >/dev/null 2>&1; }
-$BT/apksigner -J-enable-native-access=ALL-UNNAMED sign --ks keys/anyauto.keystore \
-    --ks-pass pass:android --ks-key-alias anyauto --out $APK build/aligned.apk
+if [ "$FLAVOR" = "oem" ]; then
+    [ -n "${ANYAUTO_OEM_KEYSTORE:-}" ] || { echo "OEM signing requires ANYAUTO_OEM_KEYSTORE" >&2; exit 1; }
+    [ -n "${ANYAUTO_OEM_KEY_ALIAS:-}" ] || { echo "OEM signing requires ANYAUTO_OEM_KEY_ALIAS" >&2; exit 1; }
+    [ -n "${ANYAUTO_OEM_STORE_PASS:-}" ] || { echo "OEM signing requires ANYAUTO_OEM_STORE_PASS" >&2; exit 1; }
+    [ -n "${ANYAUTO_OEM_KEY_PASS:-}" ] || { echo "OEM signing requires ANYAUTO_OEM_KEY_PASS" >&2; exit 1; }
+    [ -f "$ANYAUTO_OEM_KEYSTORE" ] || { echo "OEM keystore does not exist" >&2; exit 1; }
+    OEM_KEYSTORE=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$ANYAUTO_OEM_KEYSTORE") \
+        || { echo "Could not resolve OEM keystore" >&2; exit 1; }
+    LOCAL_KEYSTORE=$(python3 -c 'import os; print(os.path.realpath("keys/anyauto.keystore"))') \
+        || { echo "Could not resolve local keystore" >&2; exit 1; }
+    [ "$OEM_KEYSTORE" != "$LOCAL_KEYSTORE" ] || { echo "OEM signing must not use keys/anyauto.keystore" >&2; exit 1; }
+    $BT/apksigner -J-enable-native-access=ALL-UNNAMED sign --ks "$OEM_KEYSTORE" \
+        --ks-pass env:ANYAUTO_OEM_STORE_PASS --key-pass env:ANYAUTO_OEM_KEY_PASS \
+        --ks-key-alias "$ANYAUTO_OEM_KEY_ALIAS" --out $APK build/aligned.apk
+else
+    [ -f keys/anyauto.keystore ] || { mkdir -p keys; keytool -genkeypair -keystore keys/anyauto.keystore \
+        -storepass android -keypass android -alias anyauto -keyalg RSA -keysize 2048 \
+        -validity 10000 -dname "CN=AnyAuto" >/dev/null 2>&1; }
+    $BT/apksigner -J-enable-native-access=ALL-UNNAMED sign --ks keys/anyauto.keystore \
+        --ks-pass pass:android --ks-key-alias anyauto --out $APK build/aligned.apk
+fi
 rm -f $APK.idsig
 
 # ---- 7. sanity checks: the car service, its permissions and the key classes
 $BT/aapt2 dump xmltree --file AndroidManifest.xml $APK > build/manifest.txt
 MUST="androidx.car.app.CarAppService androidx.car.app.category.NAVIGATION
       androidx.car.app.NAVIGATION_TEMPLATES androidx.car.app.ACCESS_SURFACE androidx.car.app.minCarApiLevel
-      com.google.android.gms.car.application rikka.shizuku.ShizukuProvider
-      moe.shizuku.manager.permission.API_V23 com.mag.anyauto.PreviewActivity"
+      com.google.android.gms.car.application com.mag.anyauto2.PreviewActivity"
 # no routing: "navigate to" requests stay with Google Maps
 MUST_NOT="androidx.car.app.action.NAVIGATE androidx.car.app.category.FEATURE_CLUSTER"
 for m in $MUST; do
@@ -110,9 +151,9 @@ for m in $MUST_NOT; do
 done
 for f in build/dex/classes*.dex; do $BT/dexdump "$f" | LC_ALL=C sed -n 's/^  Class descriptor  : .\(L[^;]*;\).*/\1/p'; done > build/dex-classes.txt
 for c in Landroidx/car/app/CarAppService\; Landroidx/car/app/navigation/model/NavigationTemplate\; \
-         Lrikka/shizuku/Shizuku\; Lrikka/shizuku/ShizukuProvider\; Lcom/mag/anyauto/R\; \
-         Lcom/mag/anyauto/DisplayService\; Lcom/mag/anyauto/IDisplayService\$Stub\; \
-         Lcom/mag/anyauto/car/AnyAutoService\; Lcom/mag/anyauto/Touch\; Lkotlin/Unit\;; do
+         Lcom/mag/anyauto2/R\; \
+         Lcom/mag/anyauto2/DisplayService\; Lcom/mag/anyauto2/IDisplayService\$Stub\; \
+         Lcom/mag/anyauto2/car/AnyAutoService\; Lcom/mag/anyauto2/Touch\; Lkotlin/Unit\;; do
     grep -qxF "$c" build/dex-classes.txt || { echo "missing from dex: $c" >&2; exit 1; }
 done
 # the Car App Library reads this jar resource at start-up; without it the host shows a black screen
@@ -128,6 +169,6 @@ echo "built $(pwd)/$APK ($(( $(wc -c < $APK) / 1024 )) KB, minSdk $MIN_SDK, targ
 if [ "$1" = "install" ]; then
     ADB=${ADB:-$(command -v adb || echo $SDK/platform-tools/adb)}
     "$ADB" install -r $APK
-    "$ADB" shell am start -n $APP_ID/.MainActivity >/dev/null
+    "$ADB" shell am start -n "$APP_ID/com.mag.anyauto2.MainActivity" >/dev/null
     echo "opened AnyAuto on the phone"
 fi

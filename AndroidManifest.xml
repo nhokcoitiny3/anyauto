@@ -5,15 +5,19 @@
      Source manifest: build.sh merges it with the library manifests (Google's manifest merger) and
      injects minSdk, targetSdk, versionCode and versionName, so do not add <uses-sdk> here. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.mag.anyauto">
+    package="com.mag.anyauto2">
 
     <!-- NavigationTemplate (navigation apps only) and its drawing surface -->
     <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
-    <!-- bind DisplayService as the shell user through Shizuku -->
-    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
     <!-- only to check GitHub for a new release while AnyAuto is open (Updater; can be turned off) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!-- Standard mode: user-approved phone-screen mirror that survives leaving the activity. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <queries>
         <!-- the apps that can be put in the car: everything with a launcher icon -->
@@ -21,12 +25,12 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
-        <package android:name="moe.shizuku.privileged.api" />
         <!-- "Open UnknownAuto" when it is installed (install-for-the-car guidance) -->
         <package android:name="com.mag.unknownauto" />
     </queries>
 
     <application
+        android:name="com.mag.anyauto2.AnyAutoApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -45,7 +49,7 @@
              (and the dashboard's map card). AnyAuto never starts navigation, so a Google Maps
              route keeps the navigation focus. No NAVIGATE intent filter on purpose. -->
         <service
-            android:name=".car.AnyAutoService"
+            android:name="com.mag.anyauto2.car.AnyAutoService"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/app_name">
@@ -56,7 +60,7 @@
         </service>
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.mag.anyauto2.MainActivity"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>
@@ -67,16 +71,34 @@
 
         <!-- Choose apps (search at the top, Done at the bottom above the keyboard) and Help -->
         <activity
-            android:name=".PickerActivity"
+            android:name="com.mag.anyauto2.PickerActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
         <activity
-            android:name=".HelpActivity"
+            android:name="com.mag.anyauto2.HelpActivity"
             android:exported="false" />
+        <activity android:name="com.mag.anyauto2.WirelessSetupActivity" android:exported="false" />
+        <activity android:name="com.mag.anyauto2.DevSettingsActivity" android:exported="false" />
+        <activity android:name="com.mag.anyauto2.DevShortcutActivity" android:exported="false"
+            android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service android:name="com.mag.anyauto2.DevTile" android:exported="true"
+            android:icon="@drawable/ic_shell" android:label="Developer options"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <receiver android:name="com.mag.anyauto2.DevWidget" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/dev_widget_info" />
+        </receiver>
+        <receiver android:name="com.mag.anyauto2.DevWidgetAction" android:exported="false" />
+        <receiver android:name="com.mag.anyauto2.WirelessPairNotification" android:exported="false" />
+        <service android:name="com.mag.anyauto2.WirelessPairService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User initiated wireless debugging pairing" />
+        </service>
 
         <!-- the car screen simulated on the phone: same display, launch and gesture path as the car -->
         <activity
-            android:name=".PreviewActivity"
+            android:name="com.mag.anyauto2.PreviewActivity"
             android:exported="false"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
@@ -85,31 +107,43 @@
              "app" (README, Testing). DUMP is held by the adb shell but cannot be granted to
              ordinary apps -->
         <activity-alias
-            android:name=".Try"
+            android:name="com.mag.anyauto2.Try"
             android:exported="true"
             android:permission="android.permission.DUMP"
-            android:targetActivity=".PreviewActivity" />
+            android:targetActivity="com.mag.anyauto2.PreviewActivity" />
+
+        <service
+            android:name="com.mag.anyauto2.StandardProjectionService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        <service
+            android:name="com.mag.anyauto2.StandardAccessibilityService"
+            android:exported="false"
+            android:label="AnyAuto standard controls"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/standard_accessibility" />
+        </service>
 
         <!-- the headless car for tests (Headless.java, README Testing); DUMP = adb shell only -->
         <receiver
-            android:name=".Headless"
+            android:name="com.mag.anyauto2.Headless"
             android:exported="true"
             android:permission="android.permission.DUMP" />
 
         <!-- Shizuku client: receives the Shizuku binder so the user service can be bound -->
         <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="com.mag.anyauto.shizuku"
-            android:multiprocess="false"
-            android:enabled="true"
+            android:name="com.mag.anyauto2.WorkerHandshakeProvider"
+            android:authorities="${applicationId}.worker-handshake"
             android:exported="true"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
-        <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true" />
+            android:permission="android.permission.DUMP" />
 
         <!-- hands a downloaded update to UnknownAuto (Updater.install) -->
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="com.mag.anyauto.files"
+            android:authorities="${applicationId}.files"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
